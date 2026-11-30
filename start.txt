@@ -1,0 +1,65 @@
+# Демонстрация OAuth2 Client Credentials между тремя сервисами
+
+Учебный пример на Java 17+, Spring Boot 4 и Spring Security 7:
+
+- **Auth Server** (`auth-server`, порт 9000) — Spring Authorization Server, выдаёт подписанный JWT.
+- **Service-A** (`service-a`, порт 8081) — OAuth2 Client. Принимает входящий запрос и вызывает Service-B с bearer-токеном.
+- **Service-B** (`service-b`, порт 8082) — OAuth2 Resource Server. Проверяет JWT, issuer, подпись, срок действия и authority.
+
+Секрет `service-a-secret` используется только Service-A для а��тентификации на token endpoint и Auth Server для проверки клиента. Service-B секрет не получает: ему достаточно доверять issuer и публичному ключу подписи JWT.
+
+## Требования
+
+- JDK 17 или новее
+- Gradle 8.14+ (или совместимая версия)
+- три свободных порта: 9000, 8081, 8082
+
+## Запуск
+
+Откройте корень проекта. В отдельных терминалах запустите в указанном порядке:
+
+```bash
+gradle :auth-server:bootRun
+gradle :service-b:bootRun
+gradle :service-a:bootRun
+```
+
+Auth Server создаёт RSA-ключ при старте и публикует JWK Set для верификации токенов. Это демонстрационная конфигурация: перезапуск Auth Server создаст новый ключ, а in-memory client registration и signing key не переживают рестарт.
+
+На Windows используйте `gradle.bat` вместо `gradle`, если команда `gradle` не распознаётся.
+
+## Проверка
+
+Вызовите Service-A:
+
+```bash
+curl -i http://localhost:8081/api/a/call-b
+```
+
+Ожидаемый ответ от Service-B:
+
+```json
+{"message":"JWT validated; internal data returned","service":"service-b"}
+```
+
+Прямой запрос к Service-B без токена должен получить `401 Unauthorized`:
+
+```bash
+curl -i http://localhost:8082/api/b/data
+```
+
+## Что происходит под капотом
+
+1. Запрос приходит в `GET /api/a/call-b` на Service-A.
+2. WebClient OAuth filter видит регистрацию `service-b` и grant type `client_credentials`.
+3. Если действующего authorized client/token нет, Service-A обращается к Auth Server token endpoint, передавая `client_id` и `client_secret` через HTTP Basic. Запрашивается scope `internal.read`.
+4. Auth Server аутентифицирует Service-A и выдаёт подписанный JWT с issuer `http://localhost:9000` и scope.
+5. WebClient автоматически добавляет `Authorization: Bearer <JWT>` в запрос к Service-B.
+6. Service-B получает публичные ключи issuer через OIDC/OAuth metadata и JWK Set, проверяет подпись и стандартные claims JWT, затем преобразует scope в authority `SCOPE_internal.read`.
+7. Правило `hasAuthority("SCOPE_internal.read")` разрешает вызов, после чего Service-B возвращает данные через Service-A клиенту.
+
+## Почему Service-B не знает client_secret
+
+`client_secret` удостоверяет OAuth2 клиента перед Auth Server при получении токена. Service-B проверяет не клиента по этому секрету, а выданный Auth Server токен: его подпись публичным ключом, issuer, срок действия и scope. Поэтому секрет остаётся только у Service-A и Auth Server; Service-B не может получить его из JWT и не должен его хранить.
+
+В production храните секрет в secret manager, используйте TLS между сервисами, ротируйте client credentials и ключи подписи, задавайте минимальные scopes и не включайте секреты в репозиторий. Пример использует localhost HTTP и учебный client secret.

@@ -1,0 +1,22 @@
+spring:
+  application:
+    name: service-a
+  security:
+    oauth2:
+      client:
+        registration:
+          service-b:
+            provider: local-auth
+            client-id: service-a
+            client-secret: service-a-secret
+            authorization-grant-type: client_credentials
+            client-authentication-method: client_secret_basic
+            scope: internal.read
+        provider:
+          local-auth:
+            issuer-uri: http://localhost:9000
+server:
+  port: 8081
+services:
+  service-b:
+    base-url: http://localhost:8082
